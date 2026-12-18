@@ -17,6 +17,7 @@ import { GNOME_TOOLTIP_ITEM_STYLE, GNOME_TOOLTIP_STYLE } from '@/tooltipStyle';
 import { type ChartLegendPosition, getLegendProps } from '@/types/legend';
 
 import styles from './AreaChart.module.css';
+import { nextSelectedIndex, resolveSelectedIndex } from './selection';
 
 export interface AreaChartSeries {
   dataKey: string;
@@ -33,6 +34,11 @@ export interface AreaChartPointClickEvent {
   label?: string;
   /** The raw active payload per series from Recharts */
   payload?: unknown;
+  /**
+   * `true` when the click selects the point, `false` when it clicks the
+   * already-selected point and therefore clears the selection.
+   */
+  selected: boolean;
 }
 
 export interface AreaChartProps {
@@ -92,8 +98,10 @@ export const AreaChart = ({
   onSelect,
   showSelectionLine = true,
 }: AreaChartProps) => {
-  const [internalSelected, setInternalSelected] = useState<string | number | null>(null);
-  const activeSelected = selectedPoint !== undefined ? selectedPoint : internalSelected;
+  // Uncontrolled selection is stored as an index: storing the x value would make
+  // numeric x-axes ambiguous with the index form of `selectedPoint`.
+  const [internalIndex, setInternalIndex] = useState<number | null>(null);
+  const isControlled = selectedPoint !== undefined;
   const isInteractive = Boolean(onPointClick || onSelect);
 
   const formatNumber = useNumberFormatter().format;
@@ -103,16 +111,15 @@ export const AreaChart = ({
     resolvedColor: s.color ?? GNOME_CHART_PALETTE[i % GNOME_CHART_PALETTE.length],
   }));
 
-  const selectedX = useMemo(() => {
-    if (activeSelected === null || activeSelected === undefined) {
-      return null;
-    }
-    if (typeof activeSelected === 'number') {
-      const item = data[activeSelected];
-      return (item?.[xAxisKey] as string | number | undefined) ?? activeSelected;
-    }
-    return activeSelected;
-  }, [activeSelected, data, xAxisKey]);
+  const selectedIndex = useMemo(
+    () => (isControlled ? resolveSelectedIndex(selectedPoint, data, xAxisKey) : internalIndex),
+    [isControlled, selectedPoint, data, xAxisKey, internalIndex],
+  );
+
+  const selectedX =
+    selectedIndex === null
+      ? null
+      : ((data[selectedIndex]?.[xAxisKey] as string | number | undefined) ?? selectedIndex);
 
   const handleClick = (nextState: unknown) => {
     if (!nextState || typeof nextState !== 'object') {
@@ -140,17 +147,18 @@ export const AreaChart = ({
         ? String(state.activeLabel)
         : (item[xAxisKey] as string | undefined);
 
+    const next = nextSelectedIndex(selectedIndex, index);
+
     const eventPayload: AreaChartPointClickEvent = {
       data: item,
       index,
       label: label !== undefined ? String(label) : undefined,
       payload: state.activePayload,
+      selected: next !== null,
     };
 
-    if (selectedPoint === undefined) {
-      setInternalSelected(
-        item[xAxisKey] !== undefined ? (item[xAxisKey] as string | number) : index,
-      );
+    if (!isControlled) {
+      setInternalIndex(next);
     }
 
     onPointClick?.(eventPayload);
